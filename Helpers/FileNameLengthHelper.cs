@@ -104,7 +104,11 @@ namespace SyncDroidWinUI.Helpers
             var results = new List<OverlongFileItem>();
             foreach (var rawPath in paths)
             {
-                if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                if (string.IsNullOrWhiteSpace(rawPath) ||
+                    SyncDroidWinUI.Services.CompanionSyncService.IsUncServerRootWithoutShare(rawPath))
+                {
+                    continue;
+                }
                 var fullPath = Path.GetFullPath(rawPath.Trim());
                 if (File.Exists(fullPath))
                 {

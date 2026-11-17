@@ -860,7 +860,7 @@ namespace SyncDroidWinUI.Services
         {
             var peer = CurrentPeer ?? throw new InvalidOperationException("No LocalSend device selected.");
 
-            var filePlan = CompanionSyncService.ExpandQueueItemsToFiles(queueItems);
+            var (filePlan, _) = await CompanionSyncService.ExpandQueueItemsToFilesAsync(queueItems, token);
             if (filePlan.Count == 0)
             {
                 logCallback("No files found in the selected queue items.");

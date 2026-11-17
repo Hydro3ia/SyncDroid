@@ -131,6 +131,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -157,6 +158,16 @@
                             VerticalAlignment="Center">
                             <TextBlock Text="{Binding Loc.IncrementalModeOption, Mode=OneWay}" TextWrapping="Wrap"/>
                         </RadioButton>
+
+                        <CheckBox
+                            Grid.Column="3"
+                            IsChecked="{Binding KeepFolder, Mode=TwoWay}"
+                            FontSize="12"
+                            MinWidth="0"
+                            Padding="6,0,0,0"
+                            VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Loc.KeepFolderOption, Mode=OneWay}" TextWrapping="Wrap"/>
+                        </CheckBox>
                     </Grid>
                 </Border>
             </Grid>

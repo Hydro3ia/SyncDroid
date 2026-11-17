@@ -132,39 +132,80 @@ namespace SyncDroidWinUI.Views
             }
         }
 
-        private void AddPathsToQueue(IEnumerable<string> paths)
+        private async Task AddPathsToQueueAsync(IEnumerable<string> paths)
         {
-            foreach (var raw in paths)
+            var rawList = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
+            if (rawList.Count == 0) return;
+
+            var validRaw = new List<string>();
+            foreach (var raw in rawList)
             {
-                if (string.IsNullOrWhiteSpace(raw)) continue;
-                string full = Path.GetFullPath(raw.Trim());
-
-                if (QueueItems.Any(i => string.Equals(i.LocalPath, full, StringComparison.OrdinalIgnoreCase)))
+                if (CompanionSyncService.IsUncServerRootWithoutShare(raw))
+                {
+                    AddLog($"Invalid SMB/UNC path '{raw}': missing share name (expected \\\\server\\share).");
                     continue;
-
-                if (File.Exists(full))
-                {
-                    var fi = new FileInfo(full);
-                    QueueItems.Add(new TransferQueueItem
-                    {
-                        LocalPath = full,
-                        Name = fi.Name,
-                        IsDirectory = false,
-                        Size = fi.Length,
-                        SizeDisplay = FormatByteSize(fi.Length)
-                    });
                 }
-                else if (Directory.Exists(full))
+                validRaw.Add(raw);
+            }
+
+            if (validRaw.Count == 0) return;
+
+            var existingPaths = QueueItems.Select(i => i.LocalPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var newItems = await Task.Run(() =>
+            {
+                var resolved = new List<TransferQueueItem>();
+                foreach (var raw in validRaw)
                 {
-                    var di = new DirectoryInfo(full);
-                    QueueItems.Add(new TransferQueueItem
+                    string full;
+                    try
                     {
-                        LocalPath = full,
-                        Name = di.Name,
-                        IsDirectory = true,
-                        Size = 0,
-                        SizeDisplay = "DIR"
-                    });
+                        full = Path.GetFullPath(raw);
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (existingPaths.Contains(full) ||
+                        resolved.Any(i => string.Equals(i.LocalPath, full, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    if (File.Exists(full))
+                    {
+                        var fi = new FileInfo(full);
+                        resolved.Add(new TransferQueueItem
+                        {
+                            LocalPath = full,
+                            Name = fi.Name,
+                            IsDirectory = false,
+                            Size = fi.Length,
+                            SizeDisplay = FormatByteSize(fi.Length)
+                        });
+                    }
+                    else if (Directory.Exists(full))
+                    {
+                        var di = new DirectoryInfo(full);
+                        resolved.Add(new TransferQueueItem
+                        {
+                            LocalPath = full,
+                            Name = di.Name,
+                            IsDirectory = true,
+                            Size = 0,
+                            SizeDisplay = "DIR"
+                        });
+                    }
+                }
+                return resolved;
+            });
+
+            foreach (var item in newItems)
+            {
+                if (!QueueItems.Any(i => string.Equals(i.LocalPath, item.LocalPath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    QueueItems.Add(item);
                 }
             }
         }
@@ -196,7 +237,7 @@ namespace SyncDroidWinUI.Views
             {
                 var items = await e.DataView.GetStorageItemsAsync();
                 var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p));
-                AddPathsToQueue(paths);
+                await AddPathsToQueueAsync(paths);
             }
             catch (Exception ex)
             {
@@ -204,7 +245,7 @@ namespace SyncDroidWinUI.Views
             }
         }
 
-        private void AddFiles_Click(object sender, RoutedEventArgs e)
+        private async void AddFiles_Click(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -212,7 +253,7 @@ namespace SyncDroidWinUI.Views
                 var files = FolderPickerHelper.PickFiles(hwnd);
                 if (files.Count > 0)
                 {
-                    AddPathsToQueue(files);
+                    await AddPathsToQueueAsync(files);
                 }
             }
             catch (Exception ex)
@@ -221,7 +262,7 @@ namespace SyncDroidWinUI.Views
             }
         }
 
-        private void AddFolder_Click(object sender, RoutedEventArgs e)
+        private async void AddFolder_Click(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -229,7 +270,7 @@ namespace SyncDroidWinUI.Views
                 var folder = FolderPickerHelper.PickFolder(hwnd);
                 if (!string.IsNullOrEmpty(folder))
                 {
-                    AddPathsToQueue(new[] { folder });
+                    await AddPathsToQueueAsync(new[] { folder });
                 }
             }
             catch (Exception ex)

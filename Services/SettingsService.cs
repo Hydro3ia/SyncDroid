@@ -34,6 +34,9 @@ namespace SyncDroidWinUI.Services
         public bool PcToAndroid_IsMirMode { get; set; } = true;
         public bool AndroidToPc_IsMirMode { get; set; } = true;
 
+        public bool PcToAndroid_KeepFolder { get; set; } = false;
+        public bool AndroidToPc_KeepFolder { get; set; } = false;
+
         public string DirectTransfer_AndroidPath { get; set; } = "/storage/emulated/0/Download/SyncDroid";
         public string DirectTransfer_PcPath { get; set; } = "";
         public int DirectTransfer_ConflictPolicy { get; set; } = 0;

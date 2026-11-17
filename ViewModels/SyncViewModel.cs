@@ -30,6 +30,9 @@ public partial class SyncViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsMirrorMode { get; set; } = true;
 
+    [ObservableProperty]
+    public partial bool KeepFolder { get; set; } = false;
+
     public bool IsIncrementalMode
     {
         get => !IsMirrorMode;
@@ -57,6 +60,16 @@ public partial class SyncViewModel : ObservableObject
             settings.PcToAndroid_IsMirMode = value;
         else
             settings.AndroidToPc_IsMirMode = value;
+        SettingsService.Save(settings);
+    }
+
+    partial void OnKeepFolderChanged(bool value)
+    {
+        var settings = SettingsService.Load();
+        if (_isPcToAndroid)
+            settings.PcToAndroid_KeepFolder = value;
+        else
+            settings.AndroidToPc_KeepFolder = value;
         SettingsService.Save(settings);
     }
 
@@ -127,12 +140,14 @@ public partial class SyncViewModel : ObservableObject
             PcPath = settings.PcToAndroid_PcPath;
             AndroidPath = settings.PcToAndroid_AndroidPath;
             IsMirrorMode = settings.PcToAndroid_IsMirMode;
+            KeepFolder = settings.PcToAndroid_KeepFolder;
         }
         else
         {
             PcPath = settings.AndroidToPc_PcPath;
             AndroidPath = settings.AndroidToPc_AndroidPath;
             IsMirrorMode = settings.AndroidToPc_IsMirMode;
+            KeepFolder = settings.AndroidToPc_KeepFolder;
         }
     }
 
@@ -237,6 +252,45 @@ public partial class SyncViewModel : ObservableObject
             var companion = CompanionSyncService.Instance;
             var adb = AdbSyncService.Instance;
 
+            string effectivePcPath = currentPcPath;
+            string effectiveAndroidPath = currentAndroidPath;
+
+            if (KeepFolder)
+            {
+                if (_isPcToAndroid)
+                {
+                    var folderName = System.IO.Path.GetFileName(effectivePcPath.TrimEnd('\\', '/'));
+                    if (!string.IsNullOrEmpty(folderName))
+                    {
+                        if (effectiveAndroidPath.Contains('\\') || CompanionSyncService.IsWindowsDrivePath(effectiveAndroidPath))
+                        {
+                            effectiveAndroidPath = System.IO.Path.Combine(effectiveAndroidPath, folderName);
+                        }
+                        else
+                        {
+                            effectiveAndroidPath = $"{effectiveAndroidPath.TrimEnd('/')}/{folderName}";
+                        }
+                    }
+                }
+                else
+                {
+                    var folderName = "";
+                    if (effectiveAndroidPath.Contains('\\') || CompanionSyncService.IsWindowsDrivePath(effectiveAndroidPath))
+                    {
+                        folderName = System.IO.Path.GetFileName(effectiveAndroidPath.TrimEnd('\\', '/'));
+                    }
+                    else
+                    {
+                        folderName = effectiveAndroidPath.TrimEnd('/').Split('/').LastOrDefault();
+                    }
+                    
+                    if (!string.IsNullOrEmpty(folderName))
+                    {
+                        effectivePcPath = System.IO.Path.Combine(effectivePcPath, folderName);
+                    }
+                }
+            }
+
             if (companion.ActiveConnectionMode == ConnectionMode.LocalSend && LocalSendService.Instance.CurrentPeer != null)
             {
                 AddLog(Loc.LocalSendSyncTabNotSupported);
@@ -258,33 +312,33 @@ public partial class SyncViewModel : ObservableObject
             {
                 if (_isPcToAndroid)
                 {
-                    await companion.SyncPcToAndroidAsync(currentPcPath, currentAndroidPath, IsMirrorMode, SkipOverlongFiles, progressCallback, logCallback, token);
+                    await companion.SyncPcToAndroidAsync(effectivePcPath, effectiveAndroidPath, IsMirrorMode, SkipOverlongFiles, progressCallback, logCallback, token);
                 }
                 else
                 {
-                    await companion.SyncAndroidToPcAsync(currentAndroidPath, currentPcPath, IsMirrorMode, progressCallback, logCallback, token);
+                    await companion.SyncAndroidToPcAsync(effectiveAndroidPath, effectivePcPath, IsMirrorMode, progressCallback, logCallback, token);
                 }
             }
-            else if (CompanionSyncService.IsWindowsDrivePath(currentAndroidPath))
+            else if (CompanionSyncService.IsWindowsDrivePath(effectiveAndroidPath))
             {
                 if (_isPcToAndroid)
                 {
-                    await companion.SyncWindowsPathAsync(currentPcPath, currentAndroidPath, IsMirrorMode, progressCallback, logCallback, token);
+                    await companion.SyncWindowsPathAsync(effectivePcPath, effectiveAndroidPath, IsMirrorMode, progressCallback, logCallback, token);
                 }
                 else
                 {
-                    await companion.SyncWindowsPathAsync(currentAndroidPath, currentPcPath, IsMirrorMode, progressCallback, logCallback, token);
+                    await companion.SyncWindowsPathAsync(effectiveAndroidPath, effectivePcPath, IsMirrorMode, progressCallback, logCallback, token);
                 }
             }
             else
             {
                 if (_isPcToAndroid)
                 {
-                    await adb.SyncPcToAndroidAsync(currentPcPath, currentAndroidPath, progressCallback, logCallback, token, IsMirrorMode, SkipOverlongFiles);
+                    await adb.SyncPcToAndroidAsync(effectivePcPath, effectiveAndroidPath, progressCallback, logCallback, token, IsMirrorMode, SkipOverlongFiles);
                 }
                 else
                 {
-                    await adb.SyncAndroidToPcAsync(currentAndroidPath, currentPcPath, progressCallback, logCallback, token, IsMirrorMode);
+                    await adb.SyncAndroidToPcAsync(effectiveAndroidPath, effectivePcPath, progressCallback, logCallback, token, IsMirrorMode);
                 }
             }
 

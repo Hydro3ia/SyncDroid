@@ -693,34 +693,38 @@ namespace SyncDroidWinUI.Services
             if (CurrentDevice == null) throw new Exception("No Android device connected.");
 
             bool verifyHash = SettingsService.Load().VerifyHashAfterTransfer;
-            pcPath = Path.GetFullPath(pcPath.Trim());
             androidPath = androidPath.Replace('\\', '/').TrimEnd('/');
 
-            logCallback($"Scanning PC directory: {pcPath}");
-            var localFiles = Directory.GetFiles(pcPath, "*.*", SearchOption.AllDirectories)
-                .Where(f =>
+            var (normalizedPcPath, localFiles, totalBytes, remoteFilesInfo) = await Task.Run(() =>
+            {
+                string validatedPath = CompanionSyncService.ValidateLocalSourceDirectory(pcPath);
+                logCallback($"Scanning PC directory: {validatedPath}");
+                var files = CompanionSyncService.EnumerateLocalFilesSafe(validatedPath, token);
+                long bytes = 0;
+                foreach (var fi in files)
                 {
-                    var name = Path.GetFileName(f);
-                    return !(name.StartsWith(".syncdroid_", StringComparison.OrdinalIgnoreCase) &&
-                             name.EndsWith(".part", StringComparison.OrdinalIgnoreCase));
-                })
-                .ToArray();
+                    token.ThrowIfCancellationRequested();
+                    try { bytes += fi.Length; } catch { }
+                }
 
-            logCallback($"Scanning Android directory: {androidPath}");
-            var remoteFilesInfo = GetRemoteDirectoryTree(androidPath);
+                logCallback($"Scanning Android directory: {androidPath}");
+                var remoteTree = GetRemoteDirectoryTree(androidPath);
+                return (validatedPath, files, bytes, remoteTree);
+            }, token);
 
-            int totalFiles = localFiles.Length;
-            long totalBytes = localFiles.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
+            pcPath = normalizedPcPath;
+
+            int totalFiles = localFiles.Count;
             long completedBytes = 0;
             int processed = 0;
             int phase1Weight = isMirrorMode ? 50 : 100;
 
             // 1. Push only new or size-changed files from PC to Android; leave identical files completely untouched
-            foreach (var localFile in localFiles)
+            foreach (var fileInfo in localFiles)
             {
                 token.ThrowIfCancellationRequested();
+                var localFile = fileInfo.FullName;
                 var relativePath = Path.GetRelativePath(pcPath, localFile).Replace('\\', '/');
-                var fileInfo = new FileInfo(localFile);
 
                 if (FileNameLengthHelper.IsFileNameOver255Bytes(localFile))
                 {
@@ -788,7 +792,7 @@ namespace SyncDroidWinUI.Services
             if (isMirrorMode)
             {
                 var localRelativePaths = new HashSet<string>(
-                    localFiles.Select(f => $"{androidPath}/{Path.GetRelativePath(pcPath, f).Replace('\\', '/')}"),
+                    localFiles.Select(f => $"{androidPath}/{Path.GetRelativePath(pcPath, f.FullName).Replace('\\', '/')}"),
                     StringComparer.OrdinalIgnoreCase);
 
                 var filesToDelete = remoteFilesInfo.Keys.Where(remote => !localRelativePaths.Contains(remote)).ToList();
@@ -952,7 +956,7 @@ namespace SyncDroidWinUI.Services
             bool verifyHash = SettingsService.Load().VerifyHashAfterTransfer;
             targetAndroidDir = targetAndroidDir.Replace('\\', '/').TrimEnd('/');
 
-            var filePlan = CompanionSyncService.ExpandQueueItemsToFiles(queueItems);
+            var (filePlan, totalBytes) = await CompanionSyncService.ExpandQueueItemsToFilesAsync(queueItems, token);
             int total = filePlan.Count;
             if (total == 0)
             {
@@ -968,7 +972,6 @@ namespace SyncDroidWinUI.Services
                 remoteTree = await Task.Run(() => GetRemoteDirectoryTree(targetAndroidDir), token);
             }
 
-            long totalBytes = filePlan.Sum(x => x.File.Length);
             long completedBytes = 0;
             int processed = 0;
             foreach (var (fileInfo, relativeDestPath) in filePlan)

@@ -240,13 +240,16 @@ namespace SyncDroidWinUI.Views
         private async Task<bool> CheckAndHandleOverlongFilesAsync(string pcFolderPath, bool isBeforeSync)
         {
             if (ViewModel == null || !ViewModel.IsPcToAndroid) return true;
-            if (string.IsNullOrWhiteSpace(pcFolderPath) || !Directory.Exists(pcFolderPath)) return true;
+            if (string.IsNullOrWhiteSpace(pcFolderPath) || Services.CompanionSyncService.IsUncServerRootWithoutShare(pcFolderPath)) return true;
             if (_isCheckingOverlongFiles) return false;
 
             _isCheckingOverlongFiles = true;
             try
             {
-                var overlongFiles = await Task.Run(() => FileNameLengthHelper.ScanDirectoryForOverlongFileNames(pcFolderPath));
+                var overlongFiles = await Task.Run(() =>
+                    Directory.Exists(pcFolderPath)
+                        ? FileNameLengthHelper.ScanDirectoryForOverlongFileNames(pcFolderPath)
+                        : new List<OverlongFileItem>());
                 if (overlongFiles.Count == 0)
                 {
                     ViewModel.SkipOverlongFiles = false;

@@ -1569,18 +1569,22 @@ namespace SyncDroidWinUI.Services
         {
             var peer = CurrentPeer ?? throw new InvalidOperationException("No wireless companion device connected.");
 
-            pcPath = Path.GetFullPath(pcPath.Trim());
-            androidPath = NormalizeRemoteTargetPath(androidPath);
-
-            logCallback($"[Wireless Companion: {peer.DeviceName}] Scanning PC directory: {pcPath}");
-            var localFiles = Directory.GetFiles(pcPath, "*.*", SearchOption.AllDirectories)
-                .Where(f =>
+            var (normalizedPcPath, localFiles, totalBytes) = await Task.Run(() =>
+            {
+                string validatedPath = ValidateLocalSourceDirectory(pcPath);
+                logCallback($"[Wireless Companion: {peer.DeviceName}] Scanning PC directory: {validatedPath}");
+                var files = EnumerateLocalFilesSafe(validatedPath, token);
+                long bytes = 0;
+                foreach (var fi in files)
                 {
-                    var name = Path.GetFileName(f);
-                    return !(name.StartsWith(".syncdroid_", StringComparison.OrdinalIgnoreCase) &&
-                             name.EndsWith(".part", StringComparison.OrdinalIgnoreCase));
-                })
-                .ToArray();
+                    token.ThrowIfCancellationRequested();
+                    try { bytes += fi.Length; } catch { }
+                }
+                return (validatedPath, files, bytes);
+            }, token);
+
+            pcPath = normalizedPcPath;
+            androidPath = NormalizeRemoteTargetPath(androidPath);
 
             await CreateRemoteDirectoryFullPathAsync(peer, androidPath, token);
 
@@ -1601,17 +1605,16 @@ namespace SyncDroidWinUI.Services
                 }
             }
 
-            int totalFiles = localFiles.Length;
-            long totalBytes = localFiles.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
+            int totalFiles = localFiles.Count;
             long completedBytes = 0;
             int processed = 0;
             int phase1Weight = isMirrorMode ? 50 : 100;
 
-            foreach (var localFile in localFiles)
+            foreach (var fileInfo in localFiles)
             {
                 token.ThrowIfCancellationRequested();
+                var localFile = fileInfo.FullName;
                 var relativePath = Path.GetRelativePath(pcPath, localFile).Replace('\\', '/');
-                var fileInfo = new FileInfo(localFile);
 
                 if (FileNameLengthHelper.IsFileNameOver255Bytes(localFile))
                 {
@@ -1670,7 +1673,7 @@ namespace SyncDroidWinUI.Services
             if (isMirrorMode)
             {
                 var localRelSet = new HashSet<string>(
-                    localFiles.Select(f => Path.GetRelativePath(pcPath, f).Replace('\\', '/')),
+                    localFiles.Select(f => Path.GetRelativePath(pcPath, f.FullName).Replace('\\', '/')),
                     StringComparer.OrdinalIgnoreCase);
 
                 var filesToDelete = remoteFilesByRelPath
@@ -1832,7 +1835,7 @@ namespace SyncDroidWinUI.Services
 
             await CreateRemoteDirectoryFullPathAsync(peer, targetAndroidDir, token);
 
-            var filePlan = ExpandQueueItemsToFiles(queueItems);
+            var (filePlan, totalBytes) = await ExpandQueueItemsToFilesAsync(queueItems, token);
             int total = filePlan.Count;
             if (total == 0)
             {
@@ -1841,7 +1844,6 @@ namespace SyncDroidWinUI.Services
                 return;
             }
 
-            long totalBytes = filePlan.Sum(x => x.File.Length);
             long completedBytes = 0;
             int processed = 0;
             foreach (var (fileInfo, relativeDestPath) in filePlan)
@@ -2003,13 +2005,139 @@ namespace SyncDroidWinUI.Services
             progressCallback(100);
         }
 
-        public static List<(FileInfo File, string RelativeDestPath)> ExpandQueueItemsToFiles(IReadOnlyList<TransferQueueItem> queueItems)
+        /// <summary>
+        /// Returns true when the path is a bare UNC server root without a share name (e.g. "\\server" or "\\server\").
+        /// Such paths are not valid Windows filesystem directories and cause slow SMB/WNet hangs if probed.
+        /// </summary>
+        public static bool IsUncServerRootWithoutShare(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string trimmed = path.Trim();
+
+            string rest;
+            if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                rest = trimmed.Substring(@"\\?\UNC\".Length);
+            }
+            else if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal))
+            {
+                if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) || trimmed.StartsWith(@"\\.\", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                rest = trimmed.Substring(2);
+            }
+            else
+            {
+                return false;
+            }
+
+            var segments = rest.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+            return segments.Length <= 1;
+        }
+
+        public static string ValidateLocalSourceDirectory(string pcPath)
+        {
+            if (string.IsNullOrWhiteSpace(pcPath))
+            {
+                throw new ArgumentException("Source directory path cannot be empty.");
+            }
+
+            string trimmed = pcPath.Trim();
+            if (IsUncServerRootWithoutShare(trimmed))
+            {
+                throw new ArgumentException($"Invalid SMB/UNC path '{trimmed}': missing share name (expected \\\\server\\share).");
+            }
+
+            string normalized = Path.GetFullPath(trimmed);
+            if (!Directory.Exists(normalized))
+            {
+                throw new DirectoryNotFoundException($"Source directory does not exist or is unreachable: {normalized}");
+            }
+
+            return normalized;
+        }
+
+        public static List<FileInfo> EnumerateLocalFilesSafe(string rootDir, CancellationToken token = default)
+        {
+            var results = new List<FileInfo>();
+            var stack = new Stack<string>();
+            stack.Push(rootDir);
+
+            while (stack.Count > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                string currentDir = stack.Pop();
+
+                try
+                {
+                    var dirInfo = new DirectoryInfo(currentDir);
+                    foreach (var fi in dirInfo.EnumerateFiles())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (fi.Name.StartsWith(".syncdroid_", StringComparison.OrdinalIgnoreCase) &&
+                            fi.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        results.Add(fi);
+                    }
+
+                    foreach (var subDir in dirInfo.EnumerateDirectories())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        stack.Push(subDir.FullName);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Skip inaccessible subfolders (e.g. NAS #recycle / System Volume Information)
+                }
+                catch (IOException)
+                {
+                    // Skip transient/unreadable subfolders
+                }
+            }
+
+            return results;
+        }
+
+        public static Task<(List<(FileInfo File, string RelativeDestPath)> Plan, long TotalBytes)> ExpandQueueItemsToFilesAsync(
+            IReadOnlyList<TransferQueueItem> queueItems,
+            CancellationToken token = default)
+        {
+            return Task.Run(() =>
+            {
+                var plan = ExpandQueueItemsToFiles(queueItems, token);
+                long totalBytes = 0;
+                foreach (var (fi, _) in plan)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try { totalBytes += fi.Length; } catch { }
+                }
+                return (plan, totalBytes);
+            }, token);
+        }
+
+        public static List<(FileInfo File, string RelativeDestPath)> ExpandQueueItemsToFiles(
+            IReadOnlyList<TransferQueueItem> queueItems,
+            CancellationToken token = default)
         {
             var list = new List<(FileInfo, string)>();
             foreach (var item in queueItems)
             {
+                token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(item.LocalPath)) continue;
-                string full = Path.GetFullPath(item.LocalPath);
+                if (IsUncServerRootWithoutShare(item.LocalPath))
+                {
+                    throw new ArgumentException($"Invalid SMB/UNC path '{item.LocalPath}': missing share name (expected \\\\server\\share).");
+                }
+
+                string full = Path.GetFullPath(item.LocalPath.Trim());
 
                 if (File.Exists(full))
                 {
@@ -2023,16 +2151,9 @@ namespace SyncDroidWinUI.Services
                     {
                         folderName = $"Drive_{char.ToUpperInvariant(full[0])}";
                     }
-                    foreach (var file in Directory.GetFiles(full, "*.*", SearchOption.AllDirectories))
+                    foreach (var fi in EnumerateLocalFilesSafe(full, token))
                     {
-                        var name = Path.GetFileName(file);
-                        if (name.StartsWith(".syncdroid_", StringComparison.OrdinalIgnoreCase) &&
-                            name.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
-                        {
-                            continue;
-                        }
-                        var fi = new FileInfo(file);
-                        string rel = $"{folderName}/{Path.GetRelativePath(full, file).Replace('\\', '/')}";
+                        string rel = $"{folderName}/{Path.GetRelativePath(full, fi.FullName).Replace('\\', '/')}";
                         list.Add((fi, rel));
                     }
                 }
@@ -2170,7 +2291,7 @@ namespace SyncDroidWinUI.Services
             targetDir = Path.GetFullPath(NormalizeRemoteTargetPath(targetDir));
             Directory.CreateDirectory(targetDir);
 
-            var filePlan = ExpandQueueItemsToFiles(queueItems);
+            var (filePlan, totalBytes) = await ExpandQueueItemsToFilesAsync(queueItems, token);
             int total = filePlan.Count;
             if (total == 0)
             {
@@ -2179,7 +2300,6 @@ namespace SyncDroidWinUI.Services
                 return;
             }
 
-            long totalBytes = filePlan.Sum(x => x.File.Length);
             long completedBytes = 0;
             int processed = 0;
             foreach (var (fileInfo, relativeDestPath) in filePlan)

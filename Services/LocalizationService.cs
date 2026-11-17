@@ -131,6 +131,7 @@ namespace SyncDroidWinUI.Services
         public string SyncModeLabel => T("Sync Mode:", "同步模式：", "同步模式：");
         public string MirrorModeOption => T("Mirror Sync (/MIR - Delete extra files on target)", "镜像同步 (/MIR - 清理目标端多余文件)", "鏡像同步 (/MIR - 清理目標端多餘檔案)");
         public string IncrementalModeOption => T("Incremental Merge (Keep existing files on target)", "增量合并 (保留目标端已有文件)", "增量合併 (保留目標端已有檔案)");
+        public string KeepFolderOption => T("Keep current folder", "保留当前文件夹", "保留當前資料夾");
         public string PcPathPlaceholder => T("Select or type a PC folder path (e.g. D:\\MyFolder)", "选择或输入电脑文件夹路径 (例如 D:\\MyFolder)", "選擇或輸入電腦資料夾路徑 (例如 D:\\MyFolder)");
         public string AndroidPathPlaceholder => T("Select or type a target path (e.g. /storage/emulated/0/MyFolder or D:\\MyFolder)", "选择或输入目标设备路径 (例如 /storage/emulated/0/MyFolder 或 D:\\MyFolder)", "選擇或輸入目標裝置路徑 (例如 /storage/emulated/0/MyFolder 或 D:\\MyFolder)");
         public string BrowseButton => T("Browse...", "浏览...", "瀏覽...");
