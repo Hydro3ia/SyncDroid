@@ -21,7 +21,7 @@ namespace SyncDroidWinUI.Services
     {
         public const int UdpDiscoveryPort = 45820;
         public const int DefaultTcpPort = 45821;
-        public const string AppVersion = "0.2.0.0";
+        public const string AppVersion = "0.2.1.0";
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {

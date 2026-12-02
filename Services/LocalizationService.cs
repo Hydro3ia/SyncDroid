@@ -263,7 +263,7 @@ namespace SyncDroidWinUI.Services
 
         // About This App Card
         public string AboutSectionTitle => T("About This App", "关于此应用", "關於此應用程式");
-        public string AboutAppVersion => "Version 0.2.0.0 beta";
+        public string AboutAppVersion => "Version 0.2.1.0 beta";
         public string AboutAppDescription => T(
             "SyncDroid is a lightweight, CJK-safe folder synchronization (/MIR & Incremental Merge) and direct file transfer tool supporting USB ADB, Wireless Companion, and LocalSend.",
             "SyncDroid 是一款轻量级、完美支持中文路径的双向文件夹同步（/MIR 镜像与增量合并）及文件直传工具，支持 USB ADB、无线伴侣与 LocalSend 协议。",
